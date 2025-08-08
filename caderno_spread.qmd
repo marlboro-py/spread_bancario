@@ -231,8 +231,8 @@ Essa mudança se reflete em uma queda agressiva do spread de recursos livres[^1]
 ```{r}
 #| echo: false
 # carregando bases do spread
-spread_rec_liv_94_2012 <- read.csv(here("./dfs/credito/geral/spread_rec_liv_94_ate_2012.csv"), sep = ";")
-spread_rec_liv_2011_25 <- read.csv(here("./dfs/credito/geral/spread_rec_liv_2011_ate_25.csv"), sep = ";")
+spread_rec_liv_94_2012 <- read.csv(here("./dfs/spread_brasil/spread_rec_liv_94_ate_2012.csv"), sep = ";")
+spread_rec_liv_2011_25 <- read.csv(here("./dfs/spread_brasil/spread_rec_liv_2011_ate_25.csv"), sep = ";")
 
 # renomeando colunas
 names(spread_rec_liv_94_2012) <- c("anomes", "total_geral", "pj", "pf")
