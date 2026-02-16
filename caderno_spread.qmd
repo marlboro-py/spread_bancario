@@ -1,6 +1,5 @@
 ---
 title: "Notas sobre spread bancario"
-author: "Lucas Ketzer"
 format: html
 execute:
   warning: false
@@ -120,8 +119,8 @@ Como a quantidade de fusões e aquisições que ocorreram no mercado brasileiro 
 #| echo: false
 # carregando linha do tempo
 
-linha_temporal <- read.csv(here("./dfs/linhas_do_tempo/timeline.csv"), sep = ";")
-fusoes_aquisicoes <- read.csv(here("./dfs/linhas_do_tempo/fusoes_aquisicoes.csv"), sep = ";")
+linha_temporal <- read.csv(here("dfs/linhas_do_tempo/timeline.csv"), sep = ";")
+fusoes_aquisicoes <- read.csv(here("dfs/linhas_do_tempo/fusoes_aquisicoes.csv"), sep = ";")
 
 linha_temporal <- linha_temporal %>%
                     mutate(
@@ -231,8 +230,8 @@ Essa mudança se reflete em uma queda agressiva do spread de recursos livres[^1]
 ```{r}
 #| echo: false
 # carregando bases do spread
-spread_rec_liv_94_2012 <- read.csv(here("./dfs/spread_brasil/spread_rec_liv_94_ate_2012.csv"), sep = ";")
-spread_rec_liv_2011_25 <- read.csv(here("./dfs/spread_brasil/spread_rec_liv_2011_ate_25.csv"), sep = ";")
+spread_rec_liv_94_2012 <- read.csv(here("dfs/bases_brasil/spread_rec_liv_94_ate_2012.csv"), sep = ";")
+spread_rec_liv_2011_25 <- read.csv(here("dfs/bases_brasil/spread_rec_liv_2011_ate_25.csv"), sep = ";")
 
 # renomeando colunas
 names(spread_rec_liv_94_2012) <- c("anomes", "total_geral", "pj", "pf")
@@ -267,8 +266,6 @@ spread_rec_liv <- spread_rec_liv %>%
 spread_rec_liv %>%
     ggplot(aes(anomes, valor_spread, colour = tipo_spread, group = tipo_spread)) +
     geom_line() +
-    geom_vline(aes(xintercept = as.Date("2000-01-01"))) + 
-    geom_hline(aes(yintercept = 20), color = "red") +
     scale_x_date(date_breaks = "12 months", labels = date_format("%Y")) + 
     scale_color_discrete(name = "TIPO DO SPREAD", labels = c("PESSOA FÍSICA", "PESSOA JURÍDICA", "TOTAL GERAL")) +
     scale_y_continuous(breaks = seq(0, 200, by = 10), labels = paste0(seq(0, 200, by = 10), "%")) +
@@ -293,3 +290,226 @@ Parece haver alguma convergência, em linhas gerais, quanto a que fatores exatam
 Em alguns casos, parece haver até mesmo discordância no tocante ao spread alto ser de fato um problema, dado que alguns autores irão argumentar que um setor bancário altamente rentável protegeria o sistema financeiro de resgastes governamentais e problemas de liquidez. No caso brasileiro especificamente, o problema do spread é particularmente notável no caso de créditos com recursos livres para pessoas físicas - em alguns casos específicos, parece haver um problema de oferta insuficiente para alguns mercados específicos, como o de crédito agrícola, crédito para micro e pequenas empresas, microcrédito e crédito para infraestrutura, todos esses sendo atentidos principalmente por bancos estatais.
 
 Algumas particularidades do mercado de crédito brasileiro parecem ser bastante influenciadas por determinantes históricos - boa parte dos atuais grandes players privados se consolidaram após um período de profundas reformas econômicas promovidas pelo Executivo, enquanto os players públicos aparecem como vetores de atuação anticíclica e especialização em mercados não adequadamente capturados pela iniciativa privada.
+
+```{r}
+base_gfd <- read.csv(here("dfs/bases_mundo/global_financial_development_database.csv"), sep = ";")
+
+# ajustando numeros da base gfd 
+base_gfd <- base_gfd %>%
+            mutate(across(
+                bank_accounts_per_1000_adults:stock_market_return_yoy_pct,
+                ~ as.double(str_replace(.x, ",", "."))
+            ))
+
+
+base_gfd <- base_gfd %>%
+            select(-c(iso2, imfn)) %>%
+            rename(
+                country_code = iso3,
+                country_name = country
+            )
+
+spread_mundo <- base_gfd %>%
+                    select(country_code, country_name, bank_lending_deposit_spread, year) %>%
+                    rename(
+                        spread = bank_lending_deposit_spread 
+                    ) %>%
+                    mutate(
+                        decade = floor((year / 10)) * 10,
+                    )  %>%
+                    filter(!(country_code %in% c( # remocao de agregados
+                        "AFE", "AFW", "ARB", "CEB", "CSS", "EAP", "EAR", "EAS", "ECA", "ECS", "EMU", "EUU", "FCS", "HIC", "HPC", "IBD", "IBT", "IDA", "IDB", "IDX", "INX", "LAC", "LCN", "LDC", "LIC", "LMC", "LMY", "LTE", "MEA", "MIC", "MNA", "NAC", "OED", "OSS", "PRE", "PSE", "PSS", "PST", "SAS", "SSA", "SSF", "SST", "TCA", "TEA", "TEC", "TLA", "TMN", "TSA", "TSS", "UMC", "WLD"
+                    ))) %>%
+                    group_by(country_code) %>%
+                    arrange(year, .by_group = TRUE) %>%
+                    mutate(
+                        pct_change = ((spread - lag(spread)) / lag(spread)) 
+                    ) %>%
+                    group_by(decade, country_code) %>%
+                    mutate( # calcula a media por decada pra preencher na pra preservar tendencia historica
+                        spread_avg_decade = mean(spread, na.rm = TRUE),
+                        pct_change_avg_decade = mean(pct_change, na.rm = TRUE),
+                    ) %>%
+                    group_by(country_code) %>% # p continuar preservando tendencia, se nao tiver info na decada inteira, pega da mais proxima nao nula
+                    fill(spread_avg_decade, .direction = "up") %>%
+                    fill(pct_change_avg_decade, .direction = "up") %>%
+                    mutate(
+                        pct_change = ifelse(is.na(pct_change), pct_change_avg_decade, pct_change),
+                        spread = ifelse(is.na(spread), spread_avg_decade, spread)
+                    ) %>%
+                    ungroup() %>%
+                    select(-c(spread_avg_decade, pct_change_avg_decade))
+
+
+decadas <- spread_mundo %>% distinct(decade) %>% pull(decade)
+
+spread_mundo_abs_decadas <- map(
+    decadas,
+    ~ spread_mundo %>%
+        filter(decade == .x) %>%
+        select(-c(pct_change, decade)) %>%
+        pivot_wider(
+            names_from = "year",
+            values_from = "spread"
+        ) %>%
+        filter_at(., vars(everything()), ~ !is.na(.x))
+)
+
+spread_mundo_var_decadas <- map(
+    decadas,
+    ~ spread_mundo %>%
+        filter(decade == .x) %>%
+        select(-c(spread, decade)) %>%
+        pivot_wider(
+            names_from = "year",
+            values_from = "pct_change"
+        ) %>%
+        filter_at(., vars(everything()), ~ !is.na(.x)) %>%
+        filter_at(., vars(everything()), ~ !is.infinite(.x))
+)
+
+clusters_abs_ls <- list()
+
+for (df in spread_mundo_abs_decadas) {
+
+    k = 2
+
+    d = df %>% select(3) %>% colnames(.) %>% as.integer(.)  #nolint
+    d = floor((d / 10)) * 10
+
+    dist_matrix = dist( #nolint
+        df %>% 
+        select(-c(country_name, country_code)), 
+        method = "euclidean"
+    )    
+
+    hc = hclust(dist_matrix, method = "ward.D2")
+
+    cluster = cutree(hc, k = k)
+
+    png(filename = paste0("dendo_", d, ".png"), width = 3000, height = 1000)
+    plot(
+        hc, 
+        labels = df$country_name,
+        main = "Similaridade em spread bancário bruto"
+    )
+    rect.hclust(hc, k = k, border = "blue")
+    dev.off()
+
+    df = df %>%
+            mutate(cluster = cluster) %>%
+            pivot_longer(!c(country_code, country_name, cluster), names_to = "year", values_to = "spread") %>%
+            mutate(
+                decade = floor((as.integer(year) / 10)) * 10
+            ) %>%
+            distinct(country_name, country_code, cluster, year, decade, spread) %>%
+            as.data.frame()
+
+    clusters_abs_ls[[length(clusters_abs_ls) + 1]] <- df
+}
+
+clusters_var_ls <- list()
+
+for (df in spread_mundo_var_decadas) {
+    
+    k = 4
+
+    d = df %>% select(3) %>% colnames(.) %>% as.integer(.)  #nolint
+    d = floor((d / 10)) * 10
+
+    dist_matrix_var = dist(
+        df %>% 
+        select(-c(country_name, country_code)), 
+        method = "euclidean"
+    )
+
+    hc_var = hclust(dist_matrix_var, method = "ward.D2") #nolint
+
+    cluster = cutree(hc_var, k = k)
+
+    png(filename = paste("dendo_", d, "_var.png"), width = 3000, height = 1000)
+    plot(
+        hc_var, 
+        labels = df$country_name,
+        main = "Similaridade em variação do spread bancário"
+    )
+    rect.hclust(hc_var, k = k, border = "blue")
+    dev.off()
+
+    df = df %>%
+        mutate(cluster = cluster) %>%
+        pivot_longer(!c(country_code, country_name, cluster), names_to = "year", values_to = "spread") %>%
+        mutate(
+            decade = floor((as.integer(year) / 10)) * 10
+        ) %>%
+        distinct(country_name, country_code, cluster, year, decade, spread) %>%
+        as.data.frame()
+    
+    clusters_var_ls[[length(clusters_var_ls) + 1]] <- df
+}
+        
+
+clusters_abs_ls <- data.table::rbindlist(clusters_abs_ls)
+clusters_var_ls <- data.table::rbindlist(clusters_var_ls)
+
+# voltando cluster pra base
+base_gfd <- base_gfd %>%
+                mutate(
+                    decade = floor(year / 10) * 10,
+                    year = as.character(year)
+                ) %>%
+                left_join(
+                    clusters_abs_ls %>%
+                        select(country_code, cluster, year) %>%
+                        rename(
+                            cluster_spread_abs = cluster
+                        ),
+                        by = c("country_code", "year")
+                ) %>%
+                left_join(
+                    clusters_var_ls %>%
+                        select(country_code, cluster, year) %>%
+                        rename(
+                            cluster_spread_var = cluster
+                        ),
+                        by = c("country_code", "year")
+                ) %>%
+                group_by(cluster_spread_abs, decade) %>%
+                mutate(
+                    fl_cluster_br_abs = ifelse(any(country_name == "Brazil"), 1, 0)
+                ) %>%
+                group_by(cluster_spread_var, decade) %>%
+                mutate(
+                    fl_cluster_br_var = ifelse(any(country_name == "Brazil"), 1, 0)
+                ) %>%
+                ungroup()
+
+base_gfd %>%
+    group_by(country_name, decade, cluster_spread_abs) %>%
+    filter(fl_cluster_br_abs == 1, decade >= 1990) %>%
+    summarise(
+        investment_financed_by_banks = mean(investment_financed_by_banks, na.rm = TRUE),
+        borrowed_for_business_15plus = mean(borrowed_for_business_15plus, na.rm = TRUE),
+        loans_with_collateral = mean(loans_with_collateral, na.rm = TRUE),
+        saved_any_money_15plus = mean(saved_any_money_15plus, na.rm = TRUE),
+        firms_with_bank_credit = mean(firms_with_bank_credit, na.rm = TRUE),
+        bank_accounts_per_1000_adults = mean(bank_accounts_per_1000_adults, na.rm = TRUE),
+        domestic_public_debt_gdp = mean(domestic_public_debt_gdp, na.rm = TRUE),
+        bank_lending_deposit_spread = mean(bank_lending_deposit_spread, na.rm = TRUE),
+        bank_net_interest_margin = mean(bank_net_interest_margin, na.rm = TRUE),
+        bank_concentration_pct = mean(bank_concentration_pct, na.rm = TRUE),
+        bank_deposits_gdp = mean(bank_deposits_gdp, na.rm = TRUE),
+        provisions_npl_pct = mean(provisions_npl_pct, na.rm = TRUE),
+        bank_npl_pct = mean(bank_npl_pct, na.rm = TRUE),
+        bank_roe_before_tax = mean(bank_roe_before_tax, na.rm = TRUE),
+        bank_roe_after_tax = mean(bank_roe_after_tax, na.rm = TRUE),
+        bank_cost_income_ratio = mean(bank_cost_income_ratio, na.rm = TRUE),
+        bank_noninterest_income_pct = mean(bank_noninterest_income_pct, na.rm = TRUE)
+    ) %>%
+    arrange(
+        decade, country_name
+    ) %>%
+    View()
+
+
+```
